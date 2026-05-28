@@ -1,0 +1,625 @@
+import {
+    Button,
+    VerticalBox,
+    HorizontalBox,
+    ScrollView,
+    LineEdit,
+    ComboBox,
+} from "std-widgets.slint";
+
+export struct FlowData {
+    pid:       string,
+    uid:       string,
+    username:  string,
+    comm:      string,
+    src:       string,
+    dst:       string,
+    proto:     string,
+    bps:       string,
+    direction: string,
+    blocked:   bool,
+}
+
+export struct EndpointLink {
+    process:  string,
+    endpoint: string,
+    proto:    string,
+}
+
+export struct ProtoStat {
+    name:    string,
+    count:   int,
+    percent: int,
+    bytes:   string,
+}
+
+export struct TopProcess {
+    rank:  string,
+    comm:  string,
+    bps:   string,
+    total: string,
+    proto: string,
+}
+
+component ProtoBadge inherits Rectangle {
+    in property <string> proto: "TCP";
+    width: 44px; height: 20px; border-radius: 4px;
+    background: proto == "TCP" ? #0d2a4d : proto == "UDP" ? #2a0d4d : #0d2a1a;
+    border-width: 1px;
+    border-color: proto == "TCP" ? #1e5fa0 : proto == "UDP" ? #5f1ea0 : #1e5f3a;
+    Text {
+        text: root.proto;
+        color: proto == "TCP" ? #38bdf8 : proto == "UDP" ? #c084fc : #4ade80;
+        font-size: 9px; font-weight: 700;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+}
+
+component StatCard inherits Rectangle {
+    in property <string> label: "LABEL";
+    in property <string> value: "—";
+    in property <color>  accent: #38bdf8;
+    background: #050c1a; border-radius: 10px; border-width: 1px; border-color: #0f2040; height: 72px;
+    Rectangle { x: 0; y: 0; width: parent.width; height: 2px; border-radius: 1px; background: @linear-gradient(90deg, #00000000, root.accent, #00000000); }
+    VerticalBox {
+        padding: 10px; padding-top: 8px; spacing: 2px; alignment: center;
+        Text { text: root.label; color: #2a4060; font-size: 8px; font-weight: 700; letter-spacing: 1.5px; }
+        Text { text: root.value; color: root.accent; font-size: 16px; font-weight: 800; overflow: elide; }
+    }
+}
+
+component ProtoBar inherits Rectangle {
+    in property <string> label: "TCP";
+    in property <int>    percent: 0;
+    in property <color>  bar-color: #38bdf8;
+    in property <string> val: "0";
+    height: 26px; background: transparent;
+    HorizontalBox {
+        spacing: 6px; alignment: center;
+        Text { text: root.label; width: 36px; color: root.bar-color; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+        Rectangle {
+            horizontal-stretch: 1; height: 10px; border-radius: 5px; background: #0a1628;
+            Rectangle { x: 0; y: 0; width: (parent.width * root.percent) / 100; height: 10px; border-radius: 5px; background: root.bar-color; }
+        }
+        Text { text: root.percent + "%"; width: 34px; color: root.bar-color; font-size: 10px; font-weight: 700; horizontal-alignment: right; vertical-alignment: center; }
+        Text { text: root.val; width: 28px; color: #2a4060; font-size: 9px; horizontal-alignment: right; vertical-alignment: center; }
+    }
+}
+
+component RankBadge inherits Rectangle {
+    in property <string> rank: "1";
+    width: 28px; height: 28px; border-radius: 14px;
+    background: rank == "1" ? #7c3aed : rank == "2" ? #1e3a6a : rank == "3" ? #0d2a1a : #0a1020;
+    border-width: 1px;
+    border-color: rank == "1" ? #a855f7 : rank == "2" ? #3b82f6 : rank == "3" ? #22c55e : #1e3050;
+    Text {
+        text: root.rank; font-size: 12px; font-weight: 800;
+        color: rank == "1" ? #e9d5ff : rank == "2" ? #bfdbfe : rank == "3" ? #bbf7d0 : #2a4060;
+        horizontal-alignment: center; vertical-alignment: center;
+    }
+}
+
+component NavButton inherits Rectangle {
+    in property <string> label: "Tab";
+    in property <string> icon:  "●";
+    in property <bool>   selected: false;
+    callback clicked();
+    height: 40px;
+    background: selected ? #0d1f3c : transparent;
+    border-radius: 8px; border-width: selected ? 1px : 0px; border-color: #1e3a5f;
+    Rectangle { x: 0; y: 8px; width: 3px; height: parent.height - 16px; border-radius: 2px; background: selected ? @linear-gradient(180deg, #38bdf8, #00ff88) : transparent; }
+    HorizontalBox {
+        padding-left: 12px; spacing: 8px; alignment: center;
+        Text { text: root.icon; font-size: 12px; color: root.selected ? #38bdf8 : #2a4060; }
+        Text { text: root.label; font-size: 11px; font-weight: root.selected ? 700 : 400; color: root.selected ? #e2e8f0 : #2a4060; }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+export component AppWindow inherits Window {
+    in property <[FlowData]>     flows:           [];
+    in property <[FlowData]>     filtered-flows:  [];
+    in property <[EndpointLink]> endpoint-links:  [];
+    in property <[ProtoStat]>    proto-stats:     [];
+    in property <[TopProcess]>   top-processes:   [];
+    in property <bool>           is-root:         false;
+    in property <int>            flow-count:      0;
+    in property <string>         status-msg:      "Live";
+    in property <string>         stats-msg:       "";
+    in property <string>         export-status:   "";
+    in property <string>         total-bps:       "0 B/s";
+    in property <string>         peak-bps:        "0 B/s";
+    in property <string>         total-data:      "0 B";
+    in property <int>            tcp-percent:     0;
+    in property <int>            udp-percent:     0;
+    in property <int>            other-percent:   0;
+    in property <int>            tcp-count:       0;
+    in property <int>            udp-count:       0;
+    in property <int>            other-count:     0;
+    in property <string>         uptime:          "00:00";
+
+    private property <int> active-page: 0;
+
+    callback export-csv();
+    callback analyze-data();
+    callback clear-data();
+    callback filter-changed(string, string, string);
+    callback clear-filter();
+    callback toggle-block(string);
+    callback unblock-all();
+
+    title: "NetMon — Kernel Network Intelligence";
+    preferred-width: 1200px; preferred-height: 720px;
+    min-width: 900px; min-height: 580px;
+    background: #030810;
+
+    HorizontalBox {
+        padding: 0px; spacing: 0px;
+
+        // Sidebar
+        Rectangle {
+            width: 180px; background: #060d1a;
+            Rectangle { x: 179px; y: 0; width: 1px; height: parent.height; background: @linear-gradient(180deg, #00000000, #0080ff30, #00ff8820, #00000000); }
+            VerticalBox {
+                padding: 0px; spacing: 0px;
+                Rectangle {
+                    height: 64px; background: #040b18;
+                    Rectangle { y: 63px; width: parent.width; height: 1px; background: @linear-gradient(90deg, #00000000, #0080ff40, #00000000); }
+                    HorizontalBox {
+                        padding: 12px; spacing: 8px; alignment: center;
+                        Rectangle {
+                            width: 28px; height: 28px; border-radius: 6px;
+                            background: @linear-gradient(135deg, #0066cc, #00cc88);
+                            Text { text: "⬡"; font-size: 14px; color: #fff; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                        VerticalBox {
+                            spacing: 1px; alignment: center;
+                            Text { text: "NETMON"; font-size: 13px; font-weight: 900; color: #e2e8f0; letter-spacing: 2px; }
+                            Text { text: "Aya eBPF · All Rust"; font-size: 7px; color: #1e3050; }
+                        }
+                    }
+                }
+                VerticalBox {
+                    padding: 10px; padding-top: 14px; spacing: 3px;
+                    Text { text: "NAVIGATION"; font-size: 7px; font-weight: 700; color: #0f2040; letter-spacing: 2px; }
+                    NavButton { label: "Live Traffic"; icon: "◈"; selected: root.active-page == 0; clicked => { root.active-page = 0; } }
+                    NavButton { label: "Analytics";    icon: "◉"; selected: root.active-page == 1; clicked => { root.active-page = 1; } }
+                    NavButton { label: "Process Map";  icon: "◎"; selected: root.active-page == 2; clicked => { root.active-page = 2; } }
+                    NavButton { label: "Thread Map";   icon: "◷"; selected: root.active-page == 3; clicked => { root.active-page = 3; } }
+                }
+                Rectangle { height: 1px; background: @linear-gradient(90deg, #00000000, #0f2040, #00000000); }
+                VerticalBox {
+                    padding: 10px; spacing: 6px;
+                    Text { text: "SYSTEM STATUS"; font-size: 7px; font-weight: 700; color: #0f2040; letter-spacing: 2px; }
+                    HorizontalBox { spacing: 6px; alignment: start;
+                        Rectangle { width: 6px; height: 6px; border-radius: 3px; background: root.is-root ? #00ff88 : #ef4444; y: 2px; }
+                        Text { text: root.is-root ? "eBPF Active" : "No Privileges"; font-size: 10px; color: root.is-root ? #00ff88 : #ef4444; }
+                    }
+                    HorizontalBox { spacing: 6px; alignment: start;
+                        Rectangle { width: 6px; height: 6px; border-radius: 3px; background: #38bdf8; y: 2px; }
+                        Text { text: "\{root.flow-count} flows"; font-size: 10px; color: #38bdf8; }
+                    }
+                    HorizontalBox { spacing: 6px; alignment: start;
+                        Rectangle { width: 6px; height: 6px; border-radius: 3px; background: #00ff88; y: 2px; }
+                        Text { text: root.total-bps; font-size: 10px; color: #00ff88; }
+                    }
+                    HorizontalBox { spacing: 6px; alignment: start;
+                        Rectangle { width: 6px; height: 6px; border-radius: 3px; background: #a855f7; y: 2px; }
+                        Text { text: "Up " + root.uptime; font-size: 10px; color: #a855f7; }
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+                VerticalBox {
+                    padding: 10px; spacing: 5px;
+                    Button { text: "⬇ Export CSV";  primary: true; clicked => { root.export-csv(); } }
+                    Button { text: "📊 Analyze";                    clicked => { root.analyze-data(); } }
+                    Button { text: "🔓 Unblock All";               clicked => { root.unblock-all(); } }
+                    Button { text: "✕ Clear Data";                  clicked => { root.clear-data(); } }
+                    Text { text: root.export-status; color: #00ff88; font-size: 8px; horizontal-alignment: center; visible: root.export-status != ""; overflow: elide; }
+                }
+                Rectangle {
+                    height: 36px; background: #040b18;
+                    Rectangle { y: 0; width: parent.width; height: 1px; background: #0f2040; }
+                    VerticalBox {
+                        padding: 4px; spacing: 0px; alignment: center;
+                        Text { text: root.status-msg; font-size: 8px; color: #00ff88; horizontal-alignment: center; overflow: elide; }
+                        Text { text: root.stats-msg;  font-size: 7px; color: #1e3050; horizontal-alignment: center; overflow: elide; }
+                    }
+                }
+                Rectangle {
+                    height: 24px; background: #040b18;
+                    Rectangle { y: 0; width: parent.width; height: 1px; background: #0f2040; }
+                    Text { x: 0; y: 6px; width: parent.width; text: "CSCE 345 · Group 04"; font-size: 8px; color: #0f2040; horizontal-alignment: center; }
+                }
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1; background: #030810;
+
+            // PAGE 0 — LIVE TRAFFIC
+            VerticalBox {
+                visible: root.active-page == 0; padding: 0px; spacing: 0px;
+                Rectangle {
+                    height: 46px; background: #040b18;
+                    Rectangle { y: 45px; width: parent.width; height: 1px; background: @linear-gradient(90deg, #0080ff30, #00ff8820, #00000000); }
+                    HorizontalBox {
+                        padding-left: 20px; padding-right: 20px; alignment: space-between;
+                        Text { text: "◈  LIVE TRAFFIC"; font-size: 13px; font-weight: 800; color: #38bdf8; letter-spacing: 3px; vertical-alignment: center; }
+                        HorizontalBox { spacing: 6px; alignment: center;
+                            Rectangle { width: 6px; height: 6px; border-radius: 3px; background: #00ff88; }
+                            Text { text: "LIVE · 1s refresh"; font-size: 9px; font-weight: 700; color: #00ff88; letter-spacing: 2px; }
+                        }
+                    }
+                }
+                VerticalBox {
+                    padding: 12px; spacing: 10px; vertical-stretch: 1;
+                    HorizontalBox {
+                        spacing: 8px;
+                        StatCard { label: "ACTIVE FLOWS"; value: "\{root.flow-count}"; accent: #38bdf8; horizontal-stretch: 1; }
+                        StatCard { label: "THROUGHPUT";   value: root.total-bps;        accent: #00ff88; horizontal-stretch: 1; }
+                        StatCard { label: "PEAK BPS";     value: root.peak-bps;          accent: #f59e0b; horizontal-stretch: 1; }
+                        StatCard { label: "TOTAL DATA";   value: root.total-data;        accent: #a855f7; horizontal-stretch: 1; }
+                    }
+                    Rectangle {
+                        height: 52px; background: #040d1c; border-radius: 10px; border-width: 1px; border-color: #0f2040;
+                        HorizontalBox {
+                            padding-left: 16px; padding-right: 16px; alignment: space-between;
+                            VerticalBox {
+                                spacing: 4px; alignment: center;
+                                Text { text: "THROUGHPUT  ·  live"; font-size: 8px; font-weight: 700; color: #1e3050; letter-spacing: 1.5px; }
+                                HorizontalBox { spacing: 12px; alignment: start;
+                                    Text { text: root.total-bps; font-size: 16px; font-weight: 800; color: #00ff88; overflow: elide; }
+                                    Text { text: "peak " + root.peak-bps; font-size: 10px; color: #1e3050; vertical-alignment: center; overflow: elide; }
+                                }
+                            }
+                            HorizontalBox { spacing: 5px; alignment: center;
+                                ProtoBadge { proto: "TCP"; }
+                                ProtoBadge { proto: "UDP"; }
+                                ProtoBadge { proto: "OTHER"; }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 40px; background: #040d1c; border-radius: 8px; border-width: 1px; border-color: #0f2040;
+                        HorizontalBox {
+                            padding-left: 14px; padding-right: 12px; spacing: 8px; alignment: center;
+                            ip-filter    := LineEdit { placeholder-text: "Filter by IP…";      horizontal-stretch: 1; }
+                            proc-filter  := LineEdit { placeholder-text: "Filter by process…"; horizontal-stretch: 1; }
+                            proto-filter := ComboBox { model: ["ALL","TCP","UDP","OTHER"]; current-value: "ALL"; width: 100px; }
+                            Button { text: "Apply"; clicked => { root.filter-changed(ip-filter.text, proc-filter.text, proto-filter.current-value); } }
+                            Button { text: "Reset"; clicked => { ip-filter.text=""; proc-filter.text=""; proto-filter.current-value="ALL"; root.clear-filter(); } }
+                            Text { text: "\{root.filtered-flows.length} / \{root.flow-count}"; color: #1e3050; font-size: 9px; }
+                        }
+                    }
+
+                    // Table
+                    // x layout: PID/TID=8 w70 | PROCESS=82 w160 | USER=246 w80 | PROTO=330 | SOURCE=378 w150 | DEST=532 w150 | DIR=686 w50 | BPS=740 w85 | BLOCK=829 w65
+                    Rectangle {
+                        vertical-stretch: 1; background: transparent;
+                        VerticalBox {
+                            padding: 0px; spacing: 0px;
+                            Rectangle {
+                                height: 28px; background: #040d1c; border-radius: 5px;
+                                Text { x:   8px; y: 8px; text: "PID/TID"; width:  70px; color: #1e3050; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
+                                Text { x:  82px; y: 8px; text: "PROCESS"; width: 160px; color: #1e3050; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
+                                Text { x: 246px; y: 8px; text: "USER";    width:  80px; color: #1e3050; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
+                                Text { x: 330px; y: 8px; text: "PROTO";   width:  44px; color: #1e3050; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
+                                Text { x: 378px; y: 8px; text: "SOURCE";  width: 150px; color: #1e3050; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
+                                Text { x: 532px; y: 8px; text: "DEST";    width: 150px; color: #1e3050; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
+                                Text { x: 686px; y: 8px; text: "DIR";     width:  50px; color: #1e3050; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
+                                Text { x: 740px; y: 8px; text: "BPS";     width:  85px; color: #1e3050; font-size: 8px; font-weight: 700; letter-spacing: 1px; horizontal-alignment: right; }
+                                Text { x: 829px; y: 8px; text: "BLOCK";   width:  65px; color: #1e3050; font-size: 8px; font-weight: 700; letter-spacing: 1px; horizontal-alignment: center; }
+                            }
+                            Rectangle { height: 2px; background: transparent; }
+                            ScrollView {
+                                vertical-stretch: 1; viewport-width: self.width;
+                                VerticalBox {
+                                    alignment: start; spacing: 2px;
+                                    for flow[i] in root.filtered-flows: Rectangle {
+                                        height: 36px;
+                                        background: flow.blocked ? #1a0808 : i == 0 ? #091a38 : mod(i,2)==0 ? #040c1c : #060f22;
+                                        border-radius: 5px;
+                                        border-width: (i==0||flow.blocked) ? 1px : 0px;
+                                        border-color: flow.blocked ? #5a1020 : #0d3060;
+                                        clip: true;
+                                        Rectangle {
+                                            x: 0; y: 6px; width: 3px; height: parent.height - 12px; border-radius: 2px;
+                                            background: flow.blocked ? #ef4444 : (i==0 ? @linear-gradient(180deg,#00ff88,#38bdf8) : transparent);
+                                        }
+                                        Text { x:   8px; y: 10px; text: flow.pid;       width:  70px; color: #2a4060;  font-size: 10px; overflow: elide; }
+                                        Text { x:  82px; y: 10px; text: flow.comm;      width: 160px; color: i==0 ? #f0f9ff : #94a3b8; font-size: 11px; font-weight: i==0?700:400; overflow: elide; }
+                                        Text { x: 246px; y: 10px; text: flow.username;  width:  80px; color: #64748b;  font-size: 10px; overflow: elide; }
+                                        ProtoBadge { x: 330px; y: 8px; proto: flow.proto; }
+                                        Text { x: 378px; y: 10px; text: flow.src;       width: 150px; color: #64748b;  font-size: 10px; overflow: elide; }
+                                        Text { x: 532px; y: 10px; text: flow.dst;       width: 150px; color: #64748b;  font-size: 10px; overflow: elide; }
+                                        Text { x: 686px; y: 10px; text: flow.direction; width:  50px; color: #38bdf8;  font-size: 10px; overflow: elide; }
+                                        Text {
+                                            x: 740px; y: 10px; width: 85px; text: flow.bps;
+                                            color: flow.bps=="0 B/s" ? #1e3050 : i==0 ? #00ff88 : #22d3a0;
+                                            font-size: 11px; font-weight: i==0?700:400; horizontal-alignment: right; overflow: elide;
+                                        }
+                                        Rectangle {
+                                            x: 829px; y: 6px; width: 65px; height: 24px; border-radius: 5px;
+                                            background: flow.blocked ? #3a0a10 : #0a1828;
+                                            border-width: 1px; border-color: flow.blocked ? #ef4444 : #1e3050;
+                                            Text { text: flow.blocked ? "Unblock" : "Block"; color: flow.blocked ? #ef4444 : #64748b; font-size: 9px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                                            TouchArea { clicked => { root.toggle-block(flow.pid); } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // PAGE 1 — ANALYTICS
+            VerticalBox {
+                visible: root.active-page == 1; padding: 0px; spacing: 0px;
+                Rectangle {
+                    height: 46px; background: #040b18;
+                    Rectangle { y: 45px; width: parent.width; height: 1px; background: @linear-gradient(90deg,#a855f730,#38bdf820,#00000000); }
+                    HorizontalBox {
+                        padding-left: 20px; padding-right: 20px; alignment: space-between;
+                        Text { text: "◉  ANALYTICS"; font-size: 13px; font-weight: 800; color: #a855f7; letter-spacing: 3px; vertical-alignment: center; }
+                        Text { text: "Traffic breakdown & process intelligence"; font-size: 9px; color: #1e3050; vertical-alignment: center; }
+                    }
+                }
+                HorizontalBox {
+                    padding: 12px; spacing: 12px; vertical-stretch: 1;
+                    VerticalBox {
+                        width: 260px; spacing: 8px;
+                        HorizontalBox { spacing: 6px;
+                            StatCard { label: "FLOWS"; value: "\{root.flow-count}"; accent: #38bdf8; horizontal-stretch: 1; }
+                            StatCard { label: "BPS";   value: root.total-bps;       accent: #00ff88; horizontal-stretch: 1; }
+                        }
+                        HorizontalBox { spacing: 6px;
+                            StatCard { label: "PEAK"; value: root.peak-bps;   accent: #f59e0b; horizontal-stretch: 1; }
+                            StatCard { label: "DATA"; value: root.total-data; accent: #a855f7; horizontal-stretch: 1; }
+                        }
+                        Rectangle {
+                            vertical-stretch: 1; background: #040d1c; border-radius: 12px; border-width: 1px; border-color: #0f2040;
+                            VerticalBox {
+                                padding: 14px; spacing: 10px;
+                                Text { text: "PROTOCOL DISTRIBUTION"; font-size: 8px; font-weight: 700; color: #1e3050; letter-spacing: 2px; }
+                                Rectangle {
+                                    height: 130px; background: transparent;
+                                    Rectangle { x: (parent.width - 110px)/2; y: 5px; width: 110px; height: 110px; border-radius: 55px; background: #0a1628; border-width: 1px; border-color: #0f2040; }
+                                    Rectangle { x: (parent.width - 110px)/2; y: 5px; width: 110px; height: 110px; border-radius: 55px; background: transparent; border-width: 18px; border-color: #38bdf8; }
+                                    Rectangle {
+                                        x: (parent.width - 110px)/2; y: 5px+(110px*root.tcp-percent)/100;
+                                        width: 110px; height: 110px-(110px*root.tcp-percent)/100; clip: true; background: transparent;
+                                        Rectangle { x: 0px; y: -(110px*root.tcp-percent)/100; width: 110px; height: 110px; border-radius: 55px; background: transparent; border-width: 18px; border-color: #c084fc; }
+                                    }
+                                    Rectangle {
+                                        x: (parent.width - 110px)/2; y: 5px+110px-(110px*root.other-percent)/100;
+                                        width: 110px; height: (110px*root.other-percent)/100; clip: true; background: transparent;
+                                        Rectangle { x: 0px; y: -110px+(110px*root.other-percent)/100; width: 110px; height: 110px; border-radius: 55px; background: transparent; border-width: 18px; border-color: #4ade80; }
+                                    }
+                                    Rectangle { x: (parent.width - 70px)/2; y: 25px; width: 70px; height: 70px; border-radius: 35px; background: #040d1c; }
+                                    Text { x: (parent.width - 50px)/2; y: 43px; width: 50px; text: "\{root.flow-count}"; font-size: 20px; font-weight: 800; color: #e2e8f0; horizontal-alignment: center; }
+                                    Text { x: (parent.width - 50px)/2; y: 67px; width: 50px; text: "flows"; font-size: 8px; color: #1e3050; horizontal-alignment: center; }
+                                }
+                                VerticalBox { spacing: 4px;
+                                    ProtoBar { label: "TCP"; percent: root.tcp-percent;   bar-color: #38bdf8; val: "\{root.tcp-count}"; }
+                                    ProtoBar { label: "UDP"; percent: root.udp-percent;   bar-color: #c084fc; val: "\{root.udp-count}"; }
+                                    ProtoBar { label: "OTH"; percent: root.other-percent; bar-color: #4ade80; val: "\{root.other-count}"; }
+                                }
+                                HorizontalBox { spacing: 5px;
+                                    Rectangle { horizontal-stretch:1; height:42px; background:#050c1a; border-radius:7px; border-width:1px; border-color:#0d2a4d;
+                                        Rectangle{x:0;y:0;width:parent.width;height:2px;border-radius:1px;background:@linear-gradient(90deg,#00000000,#38bdf8,#00000000);}
+                                        VerticalBox{padding:7px;spacing:1px;alignment:center; Text{text:"TCP";font-size:7px;font-weight:700;color:#1e3a5f;letter-spacing:1px;} Text{text:"\{root.tcp-count} (\{root.tcp-percent}%)";font-size:11px;font-weight:800;color:#38bdf8;overflow:elide;}}
+                                    }
+                                    Rectangle { horizontal-stretch:1; height:42px; background:#050c1a; border-radius:7px; border-width:1px; border-color:#2a0d4d;
+                                        Rectangle{x:0;y:0;width:parent.width;height:2px;border-radius:1px;background:@linear-gradient(90deg,#00000000,#c084fc,#00000000);}
+                                        VerticalBox{padding:7px;spacing:1px;alignment:center; Text{text:"UDP";font-size:7px;font-weight:700;color:#2a1e4d;letter-spacing:1px;} Text{text:"\{root.udp-count} (\{root.udp-percent}%)";font-size:11px;font-weight:800;color:#c084fc;overflow:elide;}}
+                                    }
+                                    Rectangle { horizontal-stretch:1; height:42px; background:#050c1a; border-radius:7px; border-width:1px; border-color:#0d2a1a;
+                                        Rectangle{x:0;y:0;width:parent.width;height:2px;border-radius:1px;background:@linear-gradient(90deg,#00000000,#4ade80,#00000000);}
+                                        VerticalBox{padding:7px;spacing:1px;alignment:center; Text{text:"OTH";font-size:7px;font-weight:700;color:#1a2a1e;letter-spacing:1px;} Text{text:"\{root.other-count} (\{root.other-percent}%)";font-size:11px;font-weight:800;color:#4ade80;overflow:elide;}}
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Top processes — rank left-aligned, no empty proto badge
+                    VerticalBox {
+                        spacing: 8px; horizontal-stretch: 1;
+                        Rectangle {
+                            height: 34px; background: #040d1c; border-radius: 8px; border-width: 1px; border-color: #0f2040;
+                            HorizontalBox {
+                                padding-left: 14px; padding-right: 14px; alignment: space-between;
+                                Text { text: "TOP PROCESSES BY BANDWIDTH"; font-size: 8px; font-weight: 700; color: #1e3050; letter-spacing: 2px; vertical-alignment: center; }
+                                Text { text: "sorted by total bytes ↓"; font-size: 8px; color: #0f2040; vertical-alignment: center; }
+                            }
+                        }
+                        ScrollView {
+                            vertical-stretch: 1;
+                            VerticalBox {
+                                alignment: start; spacing: 5px;
+                                for proc[i] in root.top-processes: Rectangle {
+                                    height: 52px; border-radius: 8px; border-width: 1px;
+                                    background: i==0 ? #080f22 : #040c1c;
+                                    border-color: i==0 ? #1a3060 : #0a1828;
+                                    HorizontalBox {
+                                        padding-left: 8px; padding-right: 14px; spacing: 10px; alignment: center;
+                                        RankBadge { rank: proc.rank; }
+                                        VerticalBox {
+                                            spacing: 6px; alignment: center; horizontal-stretch: 1;
+                                            Text { text: proc.comm; font-size: 12px; font-weight: 700; color: i==0?#e2e8f0:#94a3b8; overflow: elide; }
+                                            Rectangle {
+                                                height: 3px; border-radius: 2px; background: #0a1628;
+                                                Rectangle {
+                                                    x: 0; y: 0; height: 3px; border-radius: 2px;
+                                                    width: i==0?parent.width: i==1?parent.width*70/100: i==2?parent.width*50/100: i==3?parent.width*35/100: parent.width*20/100;
+                                                    background: i==0?#00ff88: i==1?#38bdf8: i==2?#f59e0b: #a855f7;
+                                                }
+                                            }
+                                        }
+                                        Text { text: proc.bps; width: 90px; font-size: 12px; font-weight: i==0?700:400; color: i==0?#00ff88:#22d3a0; horizontal-alignment: right; }
+                                    }
+                                }
+                                Rectangle {
+                                    visible: root.top-processes.length == 0; height: 100px;
+                                    background: #040c1c; border-radius: 8px;
+                                    Text { text: "Waiting for traffic data…"; color: #1e3050; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                            }
+                        }
+                        HorizontalBox { spacing: 6px;
+                            StatCard { label: "UNIQUE PROCS"; value: "\{root.top-processes.length}"; accent: #4ade80; horizontal-stretch: 1; }
+                            StatCard { label: "TCP FLOWS";    value: "\{root.tcp-count}";            accent: #38bdf8; horizontal-stretch: 1; }
+                            StatCard { label: "UDP FLOWS";    value: "\{root.udp-count}";            accent: #c084fc; horizontal-stretch: 1; }
+                            StatCard { label: "UPTIME";       value: root.uptime;                    accent: #a855f7; horizontal-stretch: 1; }
+                        }
+                    }
+                }
+            }
+
+            // PAGE 2 — PROCESS MAP
+            // Column layout: PROCESS pill x=12 w=230 | arrows+badge x=246..342 | ENDPOINT x=346
+            // Header: PROCESS x=12 | PROTO centered at x=268 | REMOTE ENDPOINT x=346
+            VerticalBox {
+                visible: root.active-page == 2; padding: 0px; spacing: 0px;
+                Rectangle {
+                    height: 46px; background: #040b18;
+                    Rectangle { y: 45px; width: parent.width; height: 1px; background: @linear-gradient(90deg,#00ff8830,#38bdf820,#00000000); }
+                    HorizontalBox {
+                        padding-left: 20px; padding-right: 20px; alignment: space-between;
+                        Text { text: "◎  PROCESS MAP"; font-size: 13px; font-weight: 800; color: #4ade80; letter-spacing: 3px; vertical-alignment: center; }
+                        Text { text: "\{root.endpoint-links.length} unique relationships"; font-size: 10px; color: #1e3050; vertical-alignment: center; }
+                    }
+                }
+                VerticalBox {
+                    padding: 12px; spacing: 10px; vertical-stretch: 1;
+                    Rectangle {
+                        height: 28px; background: #040d1c; border-radius: 7px; border-width: 1px; border-color: #0f2040;
+                        Text { x:  12px; y: 8px; text: "PROCESS";         width: 230px; color: #1e3050; font-size: 8px; font-weight: 700; letter-spacing: 2px; }
+                        Text { x: 252px; y: 8px; text: "PROTO";           width:  88px; color: #1e3050; font-size: 8px; font-weight: 700; letter-spacing: 2px; horizontal-alignment: center; }
+                        Text { x: 346px; y: 8px; text: "REMOTE ENDPOINT"; color: #1e3050; font-size: 8px; font-weight: 700; letter-spacing: 2px; }
+                    }
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalBox {
+                            alignment: start; spacing: 5px;
+                            for link[i] in root.endpoint-links: Rectangle {
+                                height: 46px;
+                                background: mod(i,2)==0 ? #040c1c : #060f22;
+                                border-radius: 8px; border-width: 1px; border-color: #0a1828;
+                                Rectangle {
+                                    x: 12px; y: 8px; width: 230px; height: 30px;
+                                    border-radius: 6px; background: #091a38; border-width: 1px; border-color: #1e3a5f;
+                                    Text { x: 10px; y: 0px; height: 30px; width: parent.width - 16px; text: "◈  " + link.process; color: #38bdf8; font-size: 11px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+                                }
+                                Text { x: 246px; y: 13px; text: "──"; color: #1e3050; font-size: 10px; }
+                                ProtoBadge { x: 264px; y: 13px; proto: link.proto; }
+                                Text { x: 312px; y: 13px; text: "──▶"; color: #1e3050; font-size: 10px; }
+                                Rectangle {
+                                    x: 346px; y: 8px; width: parent.width - 358px; height: 30px;
+                                    border-radius: 6px; background: #1a0820; border-width: 1px; border-color: #3a1040;
+                                    Text { x: 10px; y: 0px; height: 30px; width: parent.width - 16px; text: "◎  " + link.endpoint; color: #f87171; font-size: 11px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                                }
+                            }
+                            Rectangle {
+                                visible: root.endpoint-links.length == 0; height: 160px;
+                                background: #040c1c; border-radius: 12px; border-width: 1px; border-color: #0a1828;
+                                VerticalBox { alignment: center; spacing: 8px;
+                                    Text { text: "◎"; font-size: 28px; color: #0f2040; horizontal-alignment: center; }
+                                    Text { text: "No connections detected"; font-size: 13px; color: #1e3050; horizontal-alignment: center; }
+                                    Text { text: "Run with setcap to capture eBPF events"; font-size: 10px; color: #0f2040; horizontal-alignment: center; }
+                                }
+                            }
+                        }
+                    }
+                    HorizontalBox { spacing: 8px;
+                        StatCard { label: "RELATIONSHIPS";   value: "\{root.endpoint-links.length}"; accent: #4ade80; horizontal-stretch: 1; }
+                        StatCard { label: "TCP CONNECTIONS"; value: "\{root.tcp-count}";              accent: #38bdf8; horizontal-stretch: 1; }
+                        StatCard { label: "UDP CONNECTIONS"; value: "\{root.udp-count}";              accent: #c084fc; horizontal-stretch: 1; }
+                        StatCard { label: "THROUGHPUT";      value: root.total-bps;                   accent: #00ff88; horizontal-stretch: 1; }
+                    }
+                }
+            }
+
+            // PAGE 3 — THREAD MAP
+            // Shows every flow with TID prominence — orange theme to distinguish from Live Traffic
+            // Column: PID/TID=8 w75 | THREAD(comm)=87 w160 | USER=251 w85 | PROTO=340 | SRC=388 w150 | DST=542 w150 | DIR=696 w55 | BPS=755 w85
+            VerticalBox {
+                visible: root.active-page == 3; padding: 0px; spacing: 0px;
+                Rectangle {
+                    height: 46px; background: #040b18;
+                    Rectangle { y: 45px; width: parent.width; height: 1px; background: @linear-gradient(90deg,#f59e0b30,#ff660020,#00000000); }
+                    HorizontalBox {
+                        padding-left: 20px; padding-right: 20px; alignment: space-between;
+                        Text { text: "◷  THREAD MAP"; font-size: 13px; font-weight: 800; color: #f59e0b; letter-spacing: 3px; vertical-alignment: center; }
+                        Text { text: "Per-thread socket activity · kernel TID granularity · Aya eBPF"; font-size: 9px; color: #1e3050; vertical-alignment: center; }
+                    }
+                }
+                VerticalBox {
+                    padding: 12px; spacing: 10px; vertical-stretch: 1;
+                    HorizontalBox { spacing: 8px;
+                        StatCard { label: "TOTAL FLOWS"; value: "\{root.flow-count}"; accent: #f59e0b; horizontal-stretch: 1; }
+                        StatCard { label: "THROUGHPUT";  value: root.total-bps;        accent: #00ff88; horizontal-stretch: 1; }
+                        StatCard { label: "TCP";         value: "\{root.tcp-count}";   accent: #38bdf8; horizontal-stretch: 1; }
+                        StatCard { label: "UDP";         value: "\{root.udp-count}";   accent: #c084fc; horizontal-stretch: 1; }
+                    }
+                    Rectangle {
+                        vertical-stretch: 1; background: transparent;
+                        VerticalBox {
+                            padding: 0px; spacing: 0px;
+                            Rectangle {
+                                height: 28px; background: #040d1c; border-radius: 5px;
+                                Text { x:   8px; y: 8px; text: "PID/TID"; width:  75px; color: #f59e0b; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
+                                Text { x:  87px; y: 8px; text: "THREAD/PROCESS"; width: 160px; color: #f59e0b; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
+                                Text { x: 251px; y: 8px; text: "USER";    width:  85px; color: #1e3050; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
+                                Text { x: 340px; y: 8px; text: "PROTO";   width:  44px; color: #1e3050; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
+                                Text { x: 388px; y: 8px; text: "SOURCE";  width: 150px; color: #1e3050; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
+                                Text { x: 542px; y: 8px; text: "DEST";    width: 150px; color: #1e3050; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
+                                Text { x: 696px; y: 8px; text: "DIR";     width:  55px; color: #1e3050; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
+                                Text { x: 755px; y: 8px; text: "BPS";     width:  85px; color: #1e3050; font-size: 8px; font-weight: 700; letter-spacing: 1px; horizontal-alignment: right; }
+                            }
+                            Rectangle { height: 2px; background: transparent; }
+                            ScrollView {
+                                vertical-stretch: 1; viewport-width: self.width;
+                                VerticalBox {
+                                    alignment: start; spacing: 2px;
+                                    for flow[i] in root.filtered-flows: Rectangle {
+                                        height: 36px;
+                                        background: mod(i,2)==0 ? #070c15 : #050a12;
+                                        border-radius: 5px; clip: true;
+                                        // Orange accent for thread view
+                                        Rectangle {
+                                            x: 0; y: 6px; width: 3px; height: parent.height - 12px; border-radius: 2px;
+                                            background: @linear-gradient(180deg, #f59e0b, #ff6600);
+                                        }
+                                        Text { x:   8px; y: 10px; text: flow.pid;       width:  75px; color: #f59e0b;  font-size: 10px; font-weight: 700; overflow: elide; }
+                                        Text { x:  87px; y: 10px; text: flow.comm;      width: 160px; color: #e2e8f0;  font-size: 11px; font-weight: 700; overflow: elide; }
+                                        Text { x: 251px; y: 10px; text: flow.username;  width:  85px; color: #64748b;  font-size: 10px; overflow: elide; }
+                                        ProtoBadge { x: 340px; y: 8px; proto: flow.proto; }
+                                        Text { x: 388px; y: 10px; text: flow.src;       width: 150px; color: #64748b;  font-size: 10px; overflow: elide; }
+                                        Text { x: 542px; y: 10px; text: flow.dst;       width: 150px; color: #64748b;  font-size: 10px; overflow: elide; }
+                                        Text { x: 696px; y: 10px; text: flow.direction; width:  55px; color: #38bdf8;  font-size: 10px; overflow: elide; }
+                                        Text {
+                                            x: 755px; y: 10px; width: 85px; text: flow.bps;
+                                            color: flow.bps=="0 B/s" ? #1e3050 : #f59e0b;
+                                            font-size: 11px; font-weight: 700; horizontal-alignment: right; overflow: elide;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 48px; background: #040d1c; border-radius: 8px; border-width: 1px; border-color: #2a1a00;
+                        VerticalBox {
+                            padding: 10px; spacing: 3px; alignment: center;
+                            Text { text: "KERNEL THREAD GRANULARITY"; font-size: 8px; font-weight: 700; color: #f59e0b; letter-spacing: 2px; horizontal-alignment: center; }
+                            Text { text: "Each row = one kernel thread (TID) · Thread names from bpf_get_current_comm() at kprobe · PID/TID = process/thread"; font-size: 9px; color: #2a2000; horizontal-alignment: center; overflow: elide; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

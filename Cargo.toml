@@ -1,0 +1,4 @@
+[workspace]
+members          = ["netmon-ebpf", "netmon"]
+resolver         = "2"
+default-members  = ["netmon"]

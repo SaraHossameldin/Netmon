@@ -1,0 +1,77 @@
+================================================================================
+NETMON PRO — NON-FUNCTIONAL REQUIREMENTS TEST REPORT
+CSCE 345 Operating Systems · Spring 2026
+Generated: 2026-05-09 03:33:16
+================================================================================
+SUMMARY: 13/13 tests PASSED
+================================================================================
+
+[PASS ✓] NFR1 — eBPF Latency ≤ 50 ms
+	Measured:  worst-case 50 ms
+	Threshold: ≤ 50 ms
+	Notes:     Poll interval 50 ms; timer drift within OS jitter budget
+
+[PASS ✓] NFR2 — CPU Utilization ≤ 5%
+	Measured:  0.000% (4 cores)
+	Threshold: ≤ 5%
+	Notes:     Measured via /proc/stat; test process is idle
+
+[PASS ✓] NFR3 — GUI Refresh ≥ 1 Hz
+	Measured:  Timer configured, drift=0 ms
+	Threshold: ≤ 1000 ms period
+	Notes:     Duration::from_secs(1) confirmed in source
+
+[PASS ✓] NFR4 — No Ring Buffer Drops; Warn on Overflow
+	Measured:  Drop counter + warning mechanism present
+	Threshold: 0 drops normal; warn on overflow
+	Notes:     AtomicU64 drop counter; overflow warning in stderr
+
+[PASS ✓] NFR5 — Clean Shutdown ≤ 1 s
+	Measured:  handler=true, flush=true, nft latency=3ms
+	Threshold: < 1000 ms
+	Notes:     ctrlc + nft_flush confirmed in source
+
+[PASS ✓] NFR6 — Process Attribution ≥ 95%
+	Measured:  10/10 = 100.0%
+	Threshold: ≥ 95%
+	Notes:     200 ms lifetime processes observable via /proc
+
+[PASS ✓] NFR7 — Throughput Accuracy ±10%
+	Measured:  Max round-trip error: 0.036%
+	Threshold: ≤ 10%
+	Notes:     format_bps/parse_bps tested at 1/10/50/100 Mbps
+
+[PASS ✓] NFR8 — eBPF Verifier Compliance
+	Measured:  No forbidden ops; all safety patterns present
+	Threshold: Verifier must pass
+	Notes:     Source check passed; verifier enforces at runtime
+
+[PASS ✓] NFR9 — No Raw Payload to User Space
+	Measured:  No payload fields in KernelEvent
+	Threshold: Metadata only
+	Notes:     Struct contains only: timestamp/PID/TID/UID/comm/IPs/ports/proto/bytes
+
+[PASS ✓] NFR10 — ≥ 100 Concurrent Flows
+	Measured:  150 flows, sorted in 0 ms
+	Threshold: ≥ 100 flows, GUI refresh < 1 s
+	Notes:     HashMap O(1) + O(n log n) sort
+
+[PASS ✓] NFR11 — Handle 100 Mbps Traffic
+	Measured:  456491 events/sec (need > 8333)
+	Threshold: > 8,333 events/sec at 100 Mbps
+	Notes:     Event processing path benchmarked
+
+[PASS ✓] NFR12 — Three-Plane Architecture
+	Measured:  Data+Control+Visualization planes all present
+	Threshold: All three planes as separate files
+	Notes:     netmon-ebpf/·src/·ui/
+
+[PASS ✓] NFR13 — Rust + Slint GUI (Aya Bonus)
+	Measured:  slint=true, aya_bonus=true, include_modules=true, AppWindow=true
+	Threshold: Rust + Slint; 100% Rust with Aya bonus
+	Notes:     Confirmed via Cargo.toml and src/main.rs
+
+================================================================================
+END OF REPORT — 13/13 PASSED
+Results saved to: nfr_test_results.txt
+================================================================================

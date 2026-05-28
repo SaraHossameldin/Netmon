@@ -1,0 +1,7 @@
+# BPF target flags — only applied when cross-compiling to bpfel-unknown-none
+[target.bpfel-unknown-none]
+rustflags = ["-C", "link-arg=--btf"]
+
+# build-std must NOT be here — it would leak into the host build and cause
+# duplicate lang item errors. aya-build passes -Z build-std=core itself
+# when invoking cargo for the BPF target.
